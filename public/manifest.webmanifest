@@ -1,0 +1,11 @@
+{
+  "name": "CIT Office Desk",
+  "short_name": "CIT Desk",
+  "description": "Task, timetable, leave and evaluation system for the CIT department, GCT Kamalia",
+  "start_url": "/app/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#070b1a",
+  "theme_color": "#070b1a",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
