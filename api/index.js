@@ -4,30 +4,16 @@ const c = require('crypto');
 types.setTypeParser(20, v => Number(v)); // int8 -> number (CockroachDB integers are int8)
 const SEC = process.env.AUTH_SECRET || '';
 const ST = ['Pending', 'In progress', 'Done'];
-const SCHEMA = 'v8';
+const SCHEMA = 'v9';
 const NOW = '__TS__';
 const AUTO = { users: 'created', tasks: 'created', assign: 'updated', leaves: 'created', misconduct: 'created', tutors: 'created', tt: 'created', notes: 'created', audit: 'at', notifs: 'created', shortleave: 'created', todos: 'created' };
-const MUT = { 'users.add': 'Account created', 'users.set': 'Account changed', 'users.edit': 'Staff details edited', 'users.del': 'Account deleted', 'tasks.add': 'Task assigned', 'task.set': 'Task status updated', 'task.del': 'Task deleted', 'leave.apply': 'Leave recorded', 'leave.decide': 'Leave decision', 'mis.add': 'Misconduct report filed', 'mis.del': 'Misconduct report deleted', 'tutors.save': 'Tutor assignment saved', 'tutors.del': 'Tutor assignment removed', 'tt.save': 'Timetable entry saved', 'tt.del': 'Timetable entry removed', 'notes.add': 'Note added', 'task.grade': 'Task marked', announce: 'Announcement sent', 'pass.change': 'Password changed', 'shortleave.add': 'Short leave requested', 'shortleave.decide': 'Short leave decision', 'shortleave.del': 'Short leave cancelled' };
-let pool = null, ready;
+const MUT = { 'users.add': 'Account created', 'users.set': 'Account changed', 'users.edit': 'Staff details edited', 'users.del': 'Account deleted', 'tasks.add': 'Task assigned', 'task.set': 'Task status updated', 'task.del': 'Task deleted', 'leave.apply': 'Leave recorded', 'leave.decide': 'Leave decision', 'mis.add': 'Misconduct report filed', 'mis.del': 'Misconduct report deleted', 'tutors.save': 'Tutor assignment saved', 'tutors.del': 'Tutor assignment removed', 'tt.save': 'Timetable entry saved', 'tt.del': 'Timetable entry removed', 'notes.add': 'Note added', 'task.grade': 'Task marked', announce: 'Announcement sent', 'pass.change': 'Password changed', 'shortleave.add': 'Short leave requested', 'shortleave.decide': 'Short leave decision', 'shortleave.del': 'Short leave cancelled', 'config.set': 'Institution settings changed', 'demo.enable': 'Visitor demo created or refreshed', 'demo.disable': 'Visitor demo removed' };
+const DEMO_OK = new Set(['me', 'ping', 'notifs.list', 'notifs.read', 'progress', 'person', 'tasks.list', 'leave.list', 'shortleave.list', 'shortleave.free', 'tutors.list', 'tt.list', 'mis.list', 'audit.list', 'users.list', 'notes.list', 'task.img', 'todo.list', 'config']);
+const DEMO_PASS = 'Demo@2026';
+const DEF = { college: 'Government College of Technology, Kamalia', department: 'Computer Information Technology', short: 'CIT' };
+let ready;
 
-function getPool() {
-  if (!pool) {
-    let cs = process.env.DATABASE_URL || '';
-    const o = { max: 3, idleTimeoutMillis: 10000, connectionTimeoutMillis: 10000 };
-    try {
-      const u = new URL(cs); u.searchParams.delete('sslrootcert');
-      if (process.env.DB_CA) { u.searchParams.delete('sslmode'); o.ssl = { ca: process.env.DB_CA.replace(/\\n/g, '\n') }; }
-      else if (/supabase\.(com|co)$/.test(u.hostname)) { u.searchParams.delete('sslmode'); o.ssl = { rejectUnauthorized: false }; }
-      cs = u.toString();
-    } catch (e) {}
-    if (process.env.DB_HOST) {
-      Object.assign(o, { host: process.env.DB_HOST, port: +process.env.DB_PORT || 6543, user: process.env.DB_USER, password: process.env.DB_PASSWORD, database: process.env.DB_NAME || 'postgres' });
-      o.ssl = process.env.DB_CA ? { ca: process.env.DB_CA.replace(/\\n/g, '\n') } : (/supabase\.(com|co)$/.test(process.env.DB_HOST) ? { rejectUnauthorized: false } : true);
-    } else o.connectionString = cs;
-    pool = new Pool(o); pool.on('error', () => {});
-  }
-  return pool;
-}
+const { getPool } = require('./_pool');
 const ts = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
 async function q(t, p) {
   t = t.replace(/__TS__/g, "'" + ts() + "'");
@@ -51,11 +37,12 @@ async function ddl() {
     `CREATE TABLE IF NOT EXISTS notifs(id ${ID}, user_id int NOT NULL, kind text, title text, body text, tab text, ref int, is_read boolean DEFAULT false, created text)`,
     `CREATE TABLE IF NOT EXISTS shortleave(id ${ID}, user_id int NOT NULL, day text, t_from text, t_to text, reason text, cover_id int, status text DEFAULT 'Pending', decided_by int, created text)`,
     `CREATE TABLE IF NOT EXISTS todos(id ${ID}, user_id int NOT NULL, body text, done boolean DEFAULT false, due text, created text)`,
+    'CREATE TABLE IF NOT EXISTS settings(k text PRIMARY KEY, v text)',
     'CREATE TABLE IF NOT EXISTS login_fail(k text PRIMARY KEY, n int, t bigint)',
     'CREATE TABLE IF NOT EXISTS meta(k text PRIMARY KEY, v text)'
   ];
   for (const t of T) await q(t);
-  const TBL = ['users', 'tasks', 'assign', 'leaves', 'misconduct', 'tutors', 'tt', 'notes', 'audit', 'notifs', 'shortleave', 'todos', 'login_fail', 'meta'];
+  const TBL = ['users', 'tasks', 'assign', 'leaves', 'misconduct', 'tutors', 'tt', 'notes', 'audit', 'notifs', 'shortleave', 'todos', 'settings', 'login_fail', 'meta'];
   for (const tb of TBL) { try { await q(`ALTER TABLE ${tb} ENABLE ROW LEVEL SECURITY`); } catch (e) {} } // blocks Supabase public API access
   for (const col of ["designation text DEFAULT ''", "subjects text DEFAULT ''", "phone text DEFAULT ''", "email text DEFAULT ''", 'updated text', 'updated_by text', 'manager_id int', 'tv int DEFAULT 0']) await q(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col}`);
   await q("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS kind text DEFAULT 'staff'");
@@ -139,6 +126,65 @@ async function busyIds(day, f, t) {
   return { busy, wd };
 }
 
+async function getSettings() { const s = { ...DEF, demo: '0', demo_seeded: '' }; (await q('SELECT k,v FROM settings')).forEach(r => { s[r.k] = r.v; }); return s; }
+const setSetting = (k, v) => q('INSERT INTO settings(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2', [k, String(v)]);
+async function removeDemo() {
+  const ids = (await q("SELECT id FROM users WHERE username LIKE 'demo.%'")).map(x => x.id);
+  if (!ids.length) return;
+  await q("DELETE FROM notes WHERE ref='task' AND ref_id IN (SELECT id FROM assign WHERE user_id=ANY($1::int[]))", [ids]);
+  await q("DELETE FROM notes WHERE ref='tutor' AND ref_id IN (SELECT id FROM tutors WHERE user_id=ANY($1::int[]))", [ids]);
+  for (const tb of ['notes', 'assign', 'tutors', 'tt', 'leaves', 'misconduct', 'notifs', 'todos', 'shortleave', 'audit']) await q(`DELETE FROM ${tb} WHERE user_id=ANY($1::int[])`, [ids]);
+  await q('DELETE FROM shortleave WHERE cover_id=ANY($1::int[])', [ids]);
+  await q('DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM assign)');
+  await q('UPDATE users SET manager_id=NULL WHERE manager_id=ANY($1::int[])', [ids]);
+  await q('DELETE FROM users WHERE id=ANY($1::int[])', [ids]);
+}
+async function seedDemo() {
+  await removeDemo();
+  const td = ts().slice(0, 10), d = n => addDays(td, n), pw = hash(DEMO_PASS);
+  const user = async (un, name, role, des, sub, mgr) => (await q('INSERT INTO users(username,name,role,pass,days,designation,subjects,manager_id,updated,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,__TS__,$9) RETURNING id', [un, name, role, pw, '1,2,3,4,5,6', des, sub, mgr, 'Demo']))[0].id;
+  const adm = await user('demo.admin', 'Demo Admin', 'admin', 'Head of Department (demo)', '', null);
+  const s1 = await user('demo.staff1', 'Demo Teacher One', 'staff', 'Instructor (demo)', 'Web Technologies', adm);
+  const s2 = await user('demo.staff2', 'Demo Teacher Two', 'staff', 'Instructor (demo)', 'Databases', adm);
+  const s3 = await user('demo.staff3', 'Demo Teacher Three', 'staff', 'Instructor (demo)', 'Networking', adm);
+  const tu = await user('demo.tutor', 'Demo Class Tutor', 'tutor', 'Class tutor (demo)', 'Mathematics', adm);
+  const tt = (uid, day, f, t, sub, cl, room) => q('INSERT INTO tt(user_id,day,t_from,t_to,subject,class_name,room,shift,updated,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,__TS__,$9)', [uid, day, f, t, sub, cl, room, 'morning', 'Demo']);
+  await tt(s1, 1, '08:00', '09:30', 'WEB-101 Web Technologies', '1st Year E1', 'Lab-1'); await tt(s1, 3, '09:30', '11:00', 'WEB-101 Web Technologies', '1st Year E1', 'Lab-1'); await tt(s1, 5, '10:15', '11:45', 'WEB-101 Practical', '1st Year E1', 'Lab-1');
+  await tt(s2, 1, '09:30', '11:00', 'DB-201 Databases', '2nd Year E1', 'Room-4'); await tt(s2, 2, '08:00', '09:30', 'DB-201 Databases', '2nd Year E1', 'Room-4'); await tt(s2, 4, '11:00', '12:30', 'DB-201 Practical', '2nd Year E1', 'Lab-2');
+  await tt(s3, 2, '09:30', '11:00', 'NET-301 Networking', '3rd Year E1', 'Room-6'); await tt(s3, 4, '08:00', '09:30', 'NET-301 Networking', '3rd Year E1', 'Room-6'); await tt(tu, 3, '08:00', '09:30', 'MATH-102 Mathematics', '1st Year E2', 'Room-2');
+  await q('INSERT INTO tutors(user_id,class_name,year,section,since,updated,updated_by) VALUES($1,$2,$3,$4,$5,__TS__,$6)', [tu, 'CIT Morning', '2nd Year', 'E1', d(-60), 'Demo']);
+  await q('INSERT INTO tutors(user_id,class_name,year,section,since,updated,updated_by) VALUES($1,$2,$3,$4,$5,__TS__,$6)', [s1, 'CIT Evening', '1st Year', 'E2', d(-30), 'Demo']);
+  const task = async (title, type, kind, scope, due, marks, pri, rows, note) => {
+    const t = await q('INSERT INTO tasks(title,type,due,time,pri,scope,kind,marks,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id', [title, type, due, '14:00', pri, scope, kind, marks, adm]);
+    for (const [uid, st, sc, upd] of rows) {
+      const a = await q('INSERT INTO assign(task_id,user_id) VALUES($1,$2) RETURNING id', [t[0].id, uid]);
+      await q('UPDATE assign SET status=$1,score=$2,updated=$3 WHERE id=$4', [st, sc, upd, a[0].id]);
+      if (note) await q('INSERT INTO notes(ref,ref_id,user_id,body) VALUES($1,$2,$3,$4)', ['task', a[0].id, adm, note]);
+    }
+  };
+  await task('Submit weekly lesson plans', 'Lesson plan submission', 'staff', 'all', d(-3), 10, 'High', [[s1, 'Done', 9, d(-4) + ' 10:30'], [s2, 'In progress', null, d(-2) + ' 09:10'], [s3, 'Pending', null, d(-5) + ' 08:00']], 'Please upload the plan for next week before the deadline.');
+  await task('Practical file checking', 'Practical completion', 'staff', 'all', d(4), 20, 'Medium', [[s1, 'Pending', null, d(-1) + ' 11:00'], [s2, 'Done', 17, d(-1) + ' 15:20'], [s3, 'In progress', null, d(-1) + ' 09:40']], 'Check every practical file and record the missing ones.');
+  await task('Class tutor report', 'Other duty', 'tutor', 'single', d(2), 0, 'Medium', [[tu, 'In progress', null, d(-1) + ' 12:00']], 'Include attendance and student concerns.');
+  await task('Syllabus coverage sheet', 'Syllabus review', 'all', 'all', d(-1), 15, 'High', [[s1, 'Done', 13, d(-2) + ' 16:00'], [s2, 'Pending', null, d(-6) + ' 08:00'], [s3, 'Pending', null, d(-6) + ' 08:00'], [tu, 'Done', 14, d(-2) + ' 13:30']], '');
+  await task('Monthly test report', 'Test report', 'staff', 'partial', d(7), 10, 'Low', [[s1, 'Pending', null, d(-1) + ' 08:00'], [s2, 'Pending', null, d(-1) + ' 08:00']], '');
+  await task('Lab inventory check', 'Student activity', 'all', 'all', d(-10), 10, 'Medium', [[s1, 'Done', 10, d(-11) + ' 10:00'], [s2, 'Done', 9, d(-10) + ' 12:00'], [s3, 'Done', 8, d(-12) + ' 09:00'], [tu, 'Done', 10, d(-11) + ' 14:00']], '');
+  const lv = (uid, f, t, ty, why, st) => q('INSERT INTO leaves(user_id,from_d,to_d,type,reason,status,decided_by) VALUES($1,$2,$3,$4,$5,$6,$7)', [uid, f, t, ty, why, st, st === 'Pending' ? null : adm]);
+  await lv(s2, d(3), d(4), 'Casual', 'Family function out of town', 'Approved'); await lv(s3, d(10), d(11), 'Casual', 'Personal work', 'Pending'); await lv(s1, d(-20), d(-19), 'Medical', 'Doctor appointment and rest', 'Approved');
+  const sl = (uid, day, f, t, why, cover, st) => q('INSERT INTO shortleave(user_id,day,t_from,t_to,reason,cover_id,status,decided_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [uid, day, f, t, why, cover, st, st === 'Pending' ? null : adm]);
+  await sl(s1, d(1), '10:00', '11:00', 'Bank work', s3, 'Pending'); await sl(s2, d(2), '09:00', '10:00', 'Parent meeting at school', s1, 'Approved');
+  await q('INSERT INTO misconduct(user_id,date,category,descr,action,reported_by) VALUES($1,$2,$3,$4,$5,$6)', [s3, d(-5), 'Late attendance', 'Sample record for the demo: arrived late twice in one week.', 'Verbal reminder', adm]);
+  await notify([s1, s2, s3, tu], 'announce', 'Welcome to the demo', 'This is sample data. Look around the dashboard, timetable and tasks.', 'team');
+  await notify([adm], 'leave', 'Leave request from Demo Teacher Three', d(10) + ' to ' + d(11) + ' · Personal work', 'leave');
+  await notify([s1], 'task', 'New task: Monthly test report', 'Deadline ' + d(7) + ' · 10 marks', 'mine');
+  await setSetting('demo_seeded', td);
+}
+async function maybeReseed() {
+  const st = await getSettings();
+  if (st.demo !== '1') return;
+  const td = ts().slice(0, 10);
+  if ((await q("UPDATE settings SET v=$1 WHERE k='demo_seeded' AND v<>$1 RETURNING k", [td])).length) { try { await seedDemo(); } catch (e) { console.error(e); } }
+}
+
 module.exports = async (req, res) => {
   try {
     if (req.method !== 'POST') return send(res, 405, { e: 'Use POST.' });
@@ -150,6 +196,7 @@ module.exports = async (req, res) => {
 
     if (a === 'login') {
       const un = S(b.username).toLowerCase(), ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(), key = (un + '|' + ip).slice(0, 120), nowMs = Date.now(), WIN = 15 * 60e3;
+      if (un.startsWith('demo.')) await maybeReseed();
       const f = (await q('SELECT n,t FROM login_fail WHERE k=$1', [key]))[0];
       if (f && f.n >= 5 && nowMs - Number(f.t) < WIN) return send(res, 429, { e: 'Too many wrong attempts. Try again in ' + Math.ceil((WIN - (nowMs - Number(f.t))) / 60e3) + ' minutes.' });
       const r = await q('SELECT * FROM users WHERE username=$1', [un]);
@@ -163,6 +210,7 @@ module.exports = async (req, res) => {
       return send(res, 200, { ok: 1 });
     }
     if (a === 'logout') { setTok(res, '', 0); return send(res, 200, { ok: 1 }); }
+    if (a === 'config') { const st = await getSettings(); return send(res, 200, { college: st.college, department: st.department, short: st.short, demo: st.demo === '1', seeded: st.demo === '1' ? st.demo_seeded : '' }); }
 
     const t = unsign(cookie(req, 'tok'));
     const ur = t && await q(`SELECT ${USERCOLS},tv FROM users WHERE id=$1`, [t.id]);
@@ -172,12 +220,23 @@ module.exports = async (req, res) => {
     const deny = () => send(res, 403, { e: 'Not allowed for your role.' });
     // data scope: superadmin sees everything, an admin sees only their own staff, staff see their own team
     let SC = null, TEAM = null;
-    if (ADM && !SUP) { SC = [u.id].concat((await q('SELECT id FROM users WHERE manager_id=$1', [u.id])).map(x => x.id)); TEAM = SC; }
+    if (SUP) { SC = TEAM = (await q("SELECT id FROM users WHERE username NOT LIKE 'demo.%'")).map(x => x.id); }
+    else if (ADM) { SC = [u.id].concat((await q('SELECT id FROM users WHERE manager_id=$1', [u.id])).map(x => x.id)); TEAM = SC; }
     else if (!ADM) { const peers = u.manager_id ? (await q('SELECT id FROM users WHERE manager_id=$1', [u.manager_id])).map(x => x.id) : []; TEAM = peers.includes(u.id) ? peers : peers.concat([u.id]); }
     const inSC = id => SC === null || SC.includes(id), inTeam = id => TEAM === null || TEAM.includes(id);
     res._a = a; res._u = u;
+    if (u.username.startsWith('demo.') && !DEMO_OK.has(a)) return send(res, 403, { e: 'This is a read-only demo. Sign in with a real account to make changes.' });
     res._d = Object.entries(b).filter(([k]) => !['a', 'pass', 'password', 'image', 'text', 'descr', 'note', 'action', 'cur', 'nw', 'body'].includes(k)).map(([k, v]) => k + '=' + String(Array.isArray(v) ? v.join(',') : v).slice(0, 40)).join(', ').slice(0, 200);
 
+    if (a === 'config.set') {
+      if (!SUP) return deny();
+      const cl = S(b.college), dp = S(b.department), sh = S(b.short).toUpperCase();
+      if (cl.length < 3 || cl.length > 100 || dp.length < 3 || dp.length > 80 || !/^[A-Z0-9]{2,8}$/.test(sh)) return send(res, 400, { e: 'College name (3-100), department name (3-80) and a short name of 2-8 letters or numbers are required.' });
+      await setSetting('college', cl); await setSetting('department', dp); await setSetting('short', sh);
+      return send(res, 200, { ok: 1 });
+    }
+    if (a === 'demo.enable') { if (!SUP) return deny(); await seedDemo(); await setSetting('demo', '1'); return send(res, 200, { ok: 1 }); }
+    if (a === 'demo.disable') { if (!SUP) return deny(); await removeDemo(); await setSetting('demo', '0'); return send(res, 200, { ok: 1 }); }
     if (a === 'me') { const { tv, ...me } = u; return send(res, 200, { me }); }
     if (a === 'ping') return send(res, 200, { v: (await q('SELECT coalesce(max(id),0) AS v FROM audit'))[0].v, n: (await unreadCount(u)) + (await reminders(u, ADM, SC)).length });
     if (a === 'notifs.list') return send(res, 200, { items: await q('SELECT id,kind,title,body,tab,is_read,created FROM notifs WHERE user_id=$1 ORDER BY id DESC LIMIT 40', [u.id]), reminders: await reminders(u, ADM, SC), unread: await unreadCount(u) });
@@ -234,6 +293,7 @@ module.exports = async (req, res) => {
       if (!LOW(role) && !SUP) return deny();
       const un = S(b.username).toLowerCase(), nm = S(b.name), pw = String(b.password || '');
       if (!/^[a-z0-9._-]{3,30}$/.test(un) || !nm) return send(res, 400, { e: 'Username (3-30 letters/numbers) and name are required.' });
+      if (un.startsWith('demo.')) return send(res, 400, { e: 'That username is reserved for the visitor demo.' });
       if (!strongPw(pw)) return send(res, 400, { e: PWMSG });
       if (bad(b)) return send(res, 400, { e: bad(b) });
       let mgr = null;
@@ -269,6 +329,7 @@ module.exports = async (req, res) => {
         if (bad(b) || !S(b.name)) return send(res, 400, { e: bad(b) || 'Name is required.' });
         const un = b.username ? S(b.username).toLowerCase() : null;
         if (un && !/^[a-z0-9._-]{3,30}$/.test(un)) return send(res, 400, { e: 'Username must be 3-30 letters, numbers, dot, dash or underscore.' });
+        if (un && un.startsWith('demo.')) return send(res, 400, { e: 'That username is reserved for the visitor demo.' });
         try {
           await q(`UPDATE users SET name=$1,designation=$2,subjects=$3,phone=$4,email=$5,updated=${NOW},updated_by=$6 WHERE id=$7`, [S(b.name), S(b.designation), S(b.subjects), S(b.phone).slice(0, 30), S(b.email).slice(0, 100), u.name, id]);
           if (un && un !== r.username) await q('UPDATE users SET username=$1 WHERE id=$2', [un, id]);
