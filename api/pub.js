@@ -4,7 +4,7 @@ const SITE_NAME = 'CIT Office Desk';
 const COLLEGE = 'Government College of Technology, Kamalia';
 const PAGES = {
   home: {
-    path: '/', title: 'CIT Office Desk | Department management for GCT Kamalia',
+    path: '/', title: 'CIT Office Desk | Department management system',
     desc: 'CIT Office Desk helps the Computer Information Technology department at Government College of Technology, Kamalia manage tasks, timetables, leave, progress and marks in one place.',
     h1: 'Run the CIT department from one secure desk',
     body: `<p class="lead">CIT Office Desk is the task, timetable, leave and evaluation system of the Computer Information Technology department at ${COLLEGE}. The HOD assigns work, teachers update their progress, and everyone can see who is free.</p>
@@ -91,10 +91,12 @@ h1{font-size:clamp(2rem,5vw,3.2rem);line-height:1.1;text-shadow:0 0 24px rgba(0,
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:1rem}.grid section{background:rgba(18,24,54,.75);border:1px solid rgba(130,150,255,.25);border-radius:16px;padding:1rem}.grid h3{margin:.2rem 0 .4rem}
 details{background:rgba(18,24,54,.75);border:1px solid rgba(130,150,255,.25);border-radius:12px;padding:.8rem 1rem;margin:.6rem 0}summary{cursor:pointer;font-weight:600}footer{color:#93a0d0;font-size:.9rem;border-top:1px solid rgba(130,150,255,.2);margin-top:2rem}footer a{margin-right:1rem}
 @media(max-width:600px){nav a{display:inline-block;margin:.2rem .8rem .2rem 0}}`;
-function render(key, site) {
-  const p = PAGES[key], url = site + p.path;
-  const org = { '@type': 'EducationalOrganization', name: COLLEGE, address: { '@type': 'PostalAddress', addressLocality: 'Kamalia', addressCountry: 'PK' }, department: { '@type': 'Organization', name: 'Computer Information Technology Department' } };
-  const ld = [{ '@context': 'https://schema.org', '@type': 'WebSite', name: SITE_NAME, url: site + '/', inLanguage: 'en', publisher: org }];
+function render(key, site, cfg) {
+  const raw = PAGES[key], url = site + raw.path, S1 = x => subst(x, cfg, false), S2 = x => subst(x, cfg, true);
+  const p = { ...raw, title: S1(raw.title), desc: S1(raw.desc), h1: S1(raw.h1), body: S2(raw.body || ''), faq: raw.faq ? raw.faq.map(f => [S1(f[0]), S1(f[1])]) : null };
+  const org = { '@type': 'EducationalOrganization', name: cfg.college, department: { '@type': 'Organization', name: cfg.department + ' Department' } };
+  if (cfg.college === DEF.college) org.address = { '@type': 'PostalAddress', addressLocality: 'Kamalia', addressCountry: 'PK' };
+  const ld = [{ '@context': 'https://schema.org', '@type': 'WebSite', name: cfg.short + ' Office Desk', url: site + '/', inLanguage: 'en', publisher: org }];
   if (key !== 'home') ld.push({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Home', item: site + '/' }, { '@type': 'ListItem', position: 2, name: p.h1, item: url }] });
   if (p.faq) ld.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: p.faq.map(f => ({ '@type': 'Question', name: f[0], acceptedAnswer: { '@type': 'Answer', text: f[1] } })) });
   const nav = [['/', 'Home'], ['/features', 'Features'], ['/about', 'About'], ['/help', 'Help'], ['/privacy', 'Privacy']].map(n => `<a href="${n[0]}"${n[0] === p.path ? ' aria-current="page"' : ''}>${n[1]}</a>`).join('');
@@ -102,16 +104,25 @@ function render(key, site) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(p.title)}</title><meta name="description" content="${esc(p.desc)}"><link rel="canonical" href="${url}">
 <meta name="theme-color" content="#070b1a"><meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
-<meta property="og:type" content="website"><meta property="og:site_name" content="${SITE_NAME}"><meta property="og:title" content="${esc(p.title)}"><meta property="og:description" content="${esc(p.desc)}"><meta property="og:url" content="${url}"><meta property="og:locale" content="en_PK">
+<meta property="og:type" content="website"><meta property="og:site_name" content="${esc(cfg.short)} Office Desk"><meta property="og:title" content="${esc(p.title)}"><meta property="og:description" content="${esc(p.desc)}"><meta property="og:url" content="${url}"><meta property="og:locale" content="en_PK">
 <meta name="twitter:card" content="summary"><meta name="twitter:title" content="${esc(p.title)}"><meta name="twitter:description" content="${esc(p.desc)}">
 <link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest">
 <style>${CSS}</style>
 <script type="application/ld+json">${JSON.stringify(ld)}</script></head><body>
-<header><a class="logo" href="/" aria-label="${SITE_NAME} home">CIT</a><nav aria-label="Main">${nav}<a href="/app">Sign in</a></nav></header>
+<header><a class="logo" href="/" aria-label="${esc(cfg.short)} Office Desk home">${esc(cfg.short)}</a><nav aria-label="Main">${nav}<a href="/app">Sign in</a></nav></header>
 <main><h1>${esc(p.h1)}</h1>${p.body}${faq}</main>
-<footer><p>${SITE_NAME} · Computer Information Technology Department · ${COLLEGE}</p><p><a href="/">Home</a><a href="/features">Features</a><a href="/about">About</a><a href="/help">Help</a><a href="/privacy">Privacy</a></p></footer></body></html>`;
+<footer><p>${esc(cfg.short)} Office Desk · ${esc(cfg.department)} Department · ${esc(cfg.college)}</p><p><a href="/">Home</a><a href="/features">Features</a><a href="/about">About</a><a href="/help">Help</a><a href="/privacy">Privacy</a></p></footer></body></html>`;
 }
-module.exports = (req, res) => {
+const DEF = { college: 'Government College of Technology, Kamalia', department: 'Computer Information Technology', short: 'CIT' };
+async function loadCfg() {
+  try {
+    if (!process.env.DATABASE_URL && !process.env.DB_HOST) return DEF;
+    const r = await require('./_pool').getPool().query('SELECT k,v FROM settings');
+    const c = { ...DEF }; r.rows.forEach(x => { if (DEF[x.k] !== undefined) c[x.k] = x.v; }); return c;
+  } catch (e) { return DEF; }
+}
+const subst = (str, c, escape) => { const e = escape ? esc : (x => x); return String(str).split(DEF.college).join(e(c.college)).split(DEF.department).join(e(c.department)).split('CIT Office Desk').join(e(c.short) + ' Office Desk').split('>CIT<').join('>' + e(c.short) + '<').split('CIT department').join(e(c.short) + ' department').split('CIT Department').join(e(c.short) + ' Department'); };
+module.exports = async (req, res) => {
   const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost', proto = (req.headers['x-forwarded-proto'] || 'https').split(',')[0], site = proto + '://' + host;
   const p = String((req.query && req.query.p) || 'home');
   if (p === 'robots') { res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.setHeader('Cache-Control', 'public, s-maxage=3600'); return res.end(`User-agent: *\nAllow: /\nDisallow: /app\nDisallow: /api\n\nSitemap: ${site}/sitemap.xml\n`); }
@@ -122,5 +133,5 @@ module.exports = (req, res) => {
   }
   if (!PAGES[p]) { res.statusCode = 404; res.setHeader('Content-Type', 'text/plain'); return res.end('Not found'); }
   res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
-  return res.end(render(p, site));
+  return res.end(render(p, site, await loadCfg()));
 };
